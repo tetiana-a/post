@@ -653,7 +653,7 @@ body.portfolio-home footer{padding:26px 0 24px}
   <img id="lightboxImg" src="" alt="">
 </div>
 
-<audio id="bgMusic" loop><source src="https://tetianakotolup.com/011.mp3" type="audio/mpeg"></audio>
+<audio id="bgMusic" loop preload="none" src="Little%20Boots%20-%20Earthquake%20(Fytch's%20remix).mp3"></audio>
 
 <script>
 /* ═══════════════════════════════════════════════════════════════
@@ -970,16 +970,22 @@ themeBtn.addEventListener('click', () => {
 
 const audioBtn = document.getElementById('audioBtn');
 const bgMusic = document.getElementById('bgMusic');
-let isPlaying = false;
+bgMusic.volume = 0.35;
+bgMusic.addEventListener('play', () => audioBtn.classList.add('playing'));
+bgMusic.addEventListener('pause', () => audioBtn.classList.remove('playing'));
+let musicOff = false;
+try { musicOff = localStorage.getItem('autoposting-music') === 'off'; } catch (e) {}
 audioBtn.addEventListener('click', () => {
-  if (isPlaying) {
-    bgMusic.pause();
-    audioBtn.classList.remove('playing');
-  } else {
-    bgMusic.play().catch(()=>{});
-    audioBtn.classList.add('playing');
-  }
-  isPlaying = !isPlaying;
+  musicOff = !bgMusic.paused;
+  if (musicOff) bgMusic.pause(); else bgMusic.play().catch(()=>{});
+  try { localStorage.setItem('autoposting-music', musicOff ? 'off' : 'on'); } catch (e) {}
+});
+// browsers block sound until the visitor clicks, so music starts on the first click or tap
+document.addEventListener('click', function start(e) {
+  if (audioBtn.contains(e.target)) { document.removeEventListener('click', start); return; }
+  if (e.target.closest('a[href]')) return;
+  document.removeEventListener('click', start);
+  if (!musicOff) bgMusic.play().catch(()=>{});
 });
 
 const hamBtn = document.getElementById('hamBtn');
