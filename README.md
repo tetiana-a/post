@@ -2,7 +2,7 @@
 
 Send one photo, video or text to a Telegram bot. AI writes a separate version for each network, a person approves it, and n8n publishes to **LinkedIn, Facebook, Instagram, Threads and YouTube**.
 
-Case study with screenshots: https://tetianakotolup.com/22.html
+Website: https://tetiana-a.github.io/post/
 
 ![Full n8n workflow](screenshots/n8n-workflow.webp)
 
