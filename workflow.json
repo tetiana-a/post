@@ -1,0 +1,2649 @@
+{
+  "name": "Telegram → соцсети v4",
+  "nodes": [
+    {
+      "id": "aed1a9c0-308e-7a62-000b-44f0eae50092",
+      "name": "Сообщение боту",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "c90579ad-34ad-8821-a844-ad0cbdc75830",
+      "name": "Разобрать",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Бот слушается только владельца\nconst OWNER = 'your_telegram_username';\nconst m = $input.first().json.message;\nif (!m || m.chat.type !== 'private' || (m.from.username || '').toLowerCase() !== OWNER) return [];\nconst chatId = m.chat.id;\nconst text = (m.text || m.caption || '').trim();\nconst file = m.photo ? m.photo[m.photo.length - 1] : m.video || (/^(image\\/jpeg|video\\/)/.test(m.document?.mime_type || '') ? m.document : null);\nconst type = m.photo || /^image/.test(file?.mime_type || '') ? 'photo' : file ? 'video' : 'text';\n// остальные файлы альбома приходят без подписи\nif (m.media_group_id && !text) return [];\nlet hint = '';\nif (!text || text.startsWith('/')) hint = 'Пришлите фото, видео или текст. К фото и видео добавьте подпись: о чём пост.';\nelse if (!file && !m.text) hint = 'Такой файл не подходит. Пришлите фото JPG или видео.';\nelse if (file && file.file_size > 20 * 1024 * 1024) hint = 'Файл больше 20 МБ, Telegram не даёт боту его скачать. Сожмите видео и пришлите снова.';\nreturn [{ json: { chatId, text, type, fileId: file?.file_id || '', hint, album: !!m.media_group_id } }];"
+      }
+    },
+    {
+      "id": "d5fd5d9e-1c7c-8176-3245-027edba6a915",
+      "name": "Всё понятно?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !$json.hint }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "26be9bb8-c9c4-9b50-70bd-bada07e22bbf",
+      "name": "Подсказка",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        480
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "={{ $json.hint }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "4a8cb163-2ed8-0d36-dc03-3d4b7c910658",
+      "name": "Есть файл?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !!$json.fileId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "99105bb1-a788-b73a-b060-f72dd0350e20",
+      "name": "Скачать файл",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        140
+      ],
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.fileId }}",
+        "additionalFields": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f09a8e6e-1570-fe06-0493-09894beebb58",
+      "name": "Файл не скачался",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        40
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "Не получилось скачать файл из Telegram. Пришлите его ещё раз.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "e661e6c8-2c0d-7bd4-4c62-d0963b01c37e",
+      "name": "Написать тексты",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Исходник от автора:\n{{ $('Разобрать').first().json.text }}\n\nФормат: {{ {text:'только текст',photo:'фото с подписью',video:'видео с подписью'}[$('Разобрать').first().json.type] }}\n{{ $json.data ? 'Прошлые версии: ' + JSON.stringify($('Варианты').all().map(i => i.json)) + '\\nЧто изменить: ' + ($json.data['Что изменить'] || 'напиши по-другому') : '' }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "Ты редактор соцсетей Татьяны Котолуп, AI Automation Developer из Брно (n8n, AI-агенты, Telegram-боты, сайты). Из исходника автора сделай отдельную версию для каждой соцсети.\n\nПравила:\n- Пиши на языке исходника, если автор прямо не просит другой.\n- Используй только факты из исходника. Не выдумывай цифры, клиентов, отзывы и результаты.\n- Простой текст без Markdown и HTML. От первого лица.\n- linkedin: профессионально, 500-1200 знаков, первая строка цепляет, короткие абзацы, 3 хештега.\n- facebook: живо и просто, 200-500 знаков, в конце вопрос или приглашение написать.\n- instagram: коротко, до 400 знаков, 5-8 хештегов в конце.\n- threads: разговорно, одна мысль, до 400 знаков, не больше одного хештега.\n- youtube_title: до 90 знаков. youtube_description: 200-500 знаков, 3 хештега.\n- Если автор просит изменить только одну версию, остальные верни без изменений.\n- В версии linkedin не пиши призывы вроде «напишите DEMO» или «напишите мне слово», даже если они есть в исходнике. Тон деловой и экспертный: задача бизнеса, решение, польза. В конце спокойный вопрос к профессионалам."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "23c9d9be-b962-0eac-2b32-60817e1fcd6c",
+      "name": "Модель",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1060,
+        520
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-6-luna"
+        },
+        "builtInTools": {},
+        "options": {
+          "reasoningEffort": "low"
+        }
+      }
+    },
+    {
+      "id": "565ba7c9-0647-bebb-9da1-8595e2fbf55c",
+      "name": "Формат ответа",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1220,
+        520
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"linkedin\": {\n      \"type\": \"string\"\n    },\n    \"facebook\": {\n      \"type\": \"string\"\n    },\n    \"instagram\": {\n      \"type\": \"string\"\n    },\n    \"threads\": {\n      \"type\": \"string\"\n    },\n    \"youtube_title\": {\n      \"type\": \"string\"\n    },\n    \"youtube_description\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"linkedin\",\n    \"facebook\",\n    \"instagram\",\n    \"threads\",\n    \"youtube_title\",\n    \"youtube_description\"\n  ],\n  \"additionalProperties\": false\n}"
+      }
+    },
+    {
+      "id": "7397440f-b438-0873-b7b1-39f1f119744c",
+      "name": "AI не ответил",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1400,
+        520
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "AI не смог написать тексты. Пришлите сообщение ещё раз чуть позже.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "71d2900d-9fe5-c2d2-09e2-4a49c26047c3",
+      "name": "Варианты",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const o = $input.first().json.output;\nconst type = $('Разобрать').first().json.type;\nconst v = [{ net: 'LinkedIn', text: o.linkedin.slice(0, 2900) }, { net: 'Facebook', text: o.facebook.slice(0, 3000) }];\nif (type !== 'text') v.push({ net: 'Instagram', text: o.instagram.slice(0, 2200) });\n// Threads: до 500 знаков, эмодзи считаются по байтам\nlet th = [...o.threads];\nwhile (th.reduce((n, c) => n + (/\\p{Extended_Pictographic}/u.test(c) ? Buffer.byteLength(c) : 1), 0) > 500) th.pop();\nv.push({ net: 'Threads', text: th.join('') });\nif (type === 'video') v.push({ net: 'YouTube', title: o.youtube_title.replace(/[<>]/g, '').slice(0, 100), text: o.youtube_description.replace(/[<>]/g, '').slice(0, 3000) });\nreturn v.map(json => ({ json }));"
+      }
+    },
+    {
+      "id": "2a9d7372-916e-6b22-eccd-22c1d89cb8c4",
+      "name": "Показать варианты",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1620,
+        300
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "=<b>{{ $json.net }}</b>\n{{ (($json.title ? $json.title + '\\n\\n' : '') + $json.text).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "d6c63935-8397-6b9a-c74f-8f4a9410ffa1",
+      "name": "Спросить",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1840,
+        300
+      ],
+      "parameters": {
+        "operation": "sendAndWait",
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "message": "={{ 'Тексты готовы.' + ($('Разобрать').first().json.album ? ' Из альбома взято только первое фото.' : '') + ' Нажмите кнопку, чтобы опубликовать, переделать или отменить.' }}",
+        "responseType": "customForm",
+        "defineForm": "json",
+        "jsonOutput": "={{ JSON.stringify([\n  { fieldLabel: 'Что сделать', fieldType: 'radio', fieldOptions: { values: ['Опубликовать','Переделать','Отмена'].map(option => ({ option })) }, requiredField: true },\n  { fieldLabel: 'Куда', fieldType: 'checkbox', fieldOptions: { values: $('Варианты').all().map(i => ({ option: i.json.net })) } },\n  { fieldLabel: 'Что изменить', fieldType: 'textarea', placeholder: 'Только для «Переделать»' }\n]) }}",
+        "options": {
+          "messageButtonLabel": "Решить",
+          "responseFormTitle": "Пост",
+          "responseFormDescription": "Для публикации отметьте соцсети.",
+          "responseFormButtonLabel": "Готово",
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 3,
+              "resumeUnit": "days"
+            }
+          },
+          "appendAttribution": false
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "e2b581ea-22e6-0e34-8084-8e168cdd4f2b",
+      "name": "Решение",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2060,
+        300
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "Опубликовать",
+                    "leftValue": "={{ [$json.data?.['Что сделать']].flat()[0] === 'Опубликовать' && [$json.data['Куда'] || []].flat().length > 0 }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Опубликовать"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "Переделать",
+                    "leftValue": "={{ [$json.data?.['Что сделать']].flat()[0] === 'Переделать' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Переделать"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "Сети не выбраны",
+                    "leftValue": "={{ [$json.data?.['Что сделать']].flat()[0] === 'Опубликовать' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Сети не выбраны"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Отмена"
+        }
+      }
+    },
+    {
+      "id": "81a04dab-15af-4f65-291e-d219d0d5e6db",
+      "name": "Отменено",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2280,
+        560
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "Отменено, ничего не опубликовано.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "f818a023-3133-5151-c0fd-518796a57c9b",
+      "name": "Не выбраны сети",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2280,
+        420
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "Вы не отметили ни одной соцсети. Ничего не опубликовано, нажмите кнопку ещё раз.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "ee229f3b-e236-514d-b02c-f2f700092c18",
+      "name": "План",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2280,
+        180
+      ],
+      "parameters": {
+        "jsCode": "const nets = [$input.first().json.data['Куда']].flat();\nconst texts = {};\nfor (const i of $('Варианты').all()) texts[i.json.net] = i.json;\nconst { type, fileId } = $('Разобрать').first().json;\nconst link = fileId ? 'https://YOUR-N8N-HOST/webhook/YOUR-LONG-RANDOM-PATH?t=' + type + '&id=' + encodeURIComponent(fileId) : '';\nconst item = { json: { nets, texts, type, link } };\nif (fileId) item.binary = $('Скачать файл').first().binary;\nreturn [item];"
+      }
+    },
+    {
+      "id": "37e266ca-c747-2348-d1b7-0415c6043b73",
+      "name": "LinkedIn?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        -260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('LinkedIn') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6f940486-6c7d-66d5-1426-091658218aee",
+      "name": "LinkedIn: с фото?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2630,
+        -120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.type === 'photo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "451b4242-5871-46aa-c051-447cb398d442",
+      "name": "LinkedIn: фото",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [
+        2740,
+        -340
+      ],
+      "parameters": {
+        "person": "",
+        "text": "={{ $json.texts.LinkedIn.text }}",
+        "shareMediaCategory": "IMAGE",
+        "additionalFields": {
+          "visibility": "PUBLIC"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6900478c-cb95-66bf-b6cf-da49d8773bed",
+      "name": "LinkedIn: текст",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [
+        2740,
+        -160
+      ],
+      "parameters": {
+        "person": "",
+        "text": "={{ $json.texts.LinkedIn.text }}",
+        "additionalFields": {
+          "visibility": "PUBLIC"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "42a7ed19-1687-6476-7ecf-2b84e0a3789c",
+      "name": "LinkedIn: видео?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2630,
+        -460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.type === 'video' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8dd76240-23ea-035c-170b-8cf924a338bb",
+      "name": "LinkedIn: разбить на части",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2850,
+        -560
+      ],
+      "parameters": {
+        "jsCode": "const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst PART = 4194304, out = [];\nfor (let i = 0; i < buf.length; i += PART) out.push({ json: { size: buf.length }, binary: { data: { data: buf.subarray(i, i + PART).toString('base64'), mimeType: 'application/octet-stream', fileName: 'part' } } });\nreturn out;"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "e62824ca-7494-1826-db09-6e4651ce6d29",
+      "name": "LinkedIn: начать загрузку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3070,
+        -560
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/videos?action=initializeUpload",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202611"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ initializeUploadRequest: { owner: 'urn:li:person:' + $('LinkedIn: текст').params.person, fileSizeBytes: $json.size, uploadCaptions: false, uploadThumbnail: false } }) }}"
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "d17ebd52-aa7b-a530-3f20-6a7953c27b2f",
+      "name": "LinkedIn: адреса частей",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3290,
+        -560
+      ],
+      "parameters": {
+        "jsCode": "const to = $input.first().json.value.uploadInstructions, parts = $('LinkedIn: разбить на части').all();\nif (to.length !== parts.length) throw new Error('LinkedIn ждёт другое число частей файла');\nreturn parts.map((p, i) => ({ json: { url: to[i].uploadUrl }, binary: p.binary }));"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8068d4f2-e760-2c90-1ee4-0a3d51e24572",
+      "name": "LinkedIn: загрузить части",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3510,
+        -560
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        },
+        "method": "PUT",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/octet-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "c9b35a1a-2b26-8c1f-c66f-bd915da27b42",
+      "name": "LinkedIn: завершить загрузку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3730,
+        -560
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/videos?action=finalizeUpload",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202611"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ finalizeUploadRequest: { video: $('LinkedIn: начать загрузку').first().json.value.video, uploadToken: $('LinkedIn: начать загрузку').first().json.value.uploadToken || '', uploadedPartIds: $('LinkedIn: загрузить части').all().map(i => i.json.headers.etag) } }) }}"
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "1ac1a09b-f13a-6693-ae81-6b089fc69972",
+      "name": "LinkedIn: пауза",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3950,
+        -560
+      ],
+      "parameters": {
+        "amount": 10,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "bb9fa7ce-6c67-0666-a49c-01b18367b625",
+      "name": "LinkedIn: статус",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4170,
+        -560
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "url": "=https://api.linkedin.com/rest/videos/{{ encodeURIComponent($('LinkedIn: начать загрузку').first().json.value.video) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202611"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "f641ddea-31f8-d68d-f1a5-82b1b12d0485",
+      "name": "LinkedIn: обработан?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4390,
+        -560
+      ],
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nif (s.status === 'PROCESSING_FAILED' || $runIndex >= 30) throw new Error('LinkedIn не обработал видео: ' + (s.processingFailureReason || s.status));\nreturn [{ json: { ready: s.status === 'AVAILABLE' } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a1ccc1a7-eff5-4a90-1b39-b67de3ecc976",
+      "name": "LinkedIn: готово?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4610,
+        -560
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "235b9246-808f-f642-2096-f87957813cc5",
+      "name": "LinkedIn: опубликовать видео",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4830,
+        -560
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://api.linkedin.com/rest/posts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linkedInOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "LinkedIn-Version",
+              "value": "202611"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ author: 'urn:li:person:' + $('LinkedIn: текст').params.person, commentary: $('План').first().json.texts.LinkedIn.text.replace(/[()*\\[\\]{}<>@|~_]/g, c => String.fromCharCode(92) + c), visibility: 'PUBLIC', distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] }, content: { media: { id: $('LinkedIn: начать загрузку').first().json.value.video } }, lifecycleState: 'PUBLISHED', isReshareDisabledByAuthor: false }) }}"
+      },
+      "onError": "continueErrorOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "92a806be-a113-b8ae-2562-0672fbc81925",
+      "name": "YouTube?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        1300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('YouTube') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "abeb5061-ffe6-41b3-7a65-023087ed0274",
+      "name": "YouTube: видео",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        2740,
+        1300
+      ],
+      "parameters": {
+        "resource": "video",
+        "operation": "upload",
+        "title": "={{ $json.texts.YouTube.title }}",
+        "regionCode": "CZ",
+        "categoryId": "28",
+        "binaryProperty": "data",
+        "options": {
+          "description": "={{ $json.texts.YouTube.text }}",
+          "privacyStatus": "public"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "456045c4-e899-2d31-913e-18bc6a5840f2",
+      "name": "YouTube: лимит?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2960,
+        1400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $runIndex < 3 && /too many requests|quota|rate.?limit|429/i.test(JSON.stringify($json.error)) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b9dffe0e-2eeb-47f6-40cf-8b0675b612fe",
+      "name": "YouTube: предупредить",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3180,
+        1400
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "=⏳ YouTube: лимит запросов. Попробую ещё раз сам {{ $runIndex === 0 ? 'через 15 минут' : 'в 9:10 утра' }}, ничего делать не нужно.",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5a566189-fd18-1e1d-c532-dba893883bb5",
+      "name": "YouTube: ждать",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3400,
+        1400
+      ],
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{ $runIndex === 0 ? $now.plus({ minutes: 15 }) : $now.set({ hour: 9, minute: 10 }).plus({ days: $now.hour >= 9 ? 1 : 0 }) }}"
+      }
+    },
+    {
+      "id": "c8dd2cfa-e864-631c-78e4-c0501c21b8fb",
+      "name": "YouTube: снова файл",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3620,
+        1400
+      ],
+      "parameters": {
+        "jsCode": "return [$('План').first()];"
+      }
+    },
+    {
+      "id": "3e0cd0c1-74ff-0e25-340e-f666c86e6f3f",
+      "name": "Threads?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('Threads') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e62d7797-37e6-a1c9-1f73-e46e990f2f76",
+      "name": "Threads: текст",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2740,
+        60
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.threads.com/v1.0/me/threads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ media_type: 'TEXT', text: $json.texts.Threads.text, auto_publish_text: true }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9a751a9d-d2b1-a3b8-5d25-f783eda88dd0",
+      "name": "Нужен доступ Meta?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('Facebook') || $json.nets.includes('Instagram') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "944d83e3-440e-2bc9-8842-28fb131f8b6c",
+      "name": "Meta: ключ страницы",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2740,
+        300
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "url": "https://graph.facebook.com/v25.0/YOUR_FACEBOOK_PAGE_ID",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "facebookGraphApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "access_token"
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7b3e75ae-3795-815a-fd56-de8142c57891",
+      "name": "Meta: данные",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2960,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const p = $('План').first();\nreturn [{ json: { ...p.json, token: $input.first().json.access_token }, ...(p.binary ? { binary: p.binary } : {}) }];"
+      }
+    },
+    {
+      "id": "305315da-157b-5573-fe96-2b20b15f5d18",
+      "name": "Facebook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3180,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('Facebook') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7ca10026-1e47-3436-7529-b626cc1b99eb",
+      "name": "Facebook: с файлом?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3400,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.type !== 'text' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6ef22d4a-c6a4-d5a8-73a2-a2cc2fc2e3fd",
+      "name": "Facebook: файл",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3620,
+        100
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "url": "=https://graph.facebook.com/v25.0/YOUR_FACEBOOK_PAGE_ID/{{ $json.type === 'photo' ? 'photos' : 'videos' }}",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "source",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "={{ $json.type === 'photo' ? 'message' : 'description' }}",
+              "value": "={{ $json.texts.Facebook.text }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $('Meta: данные').first().json.token }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "4b981769-a5e5-a965-d43a-0d54f961c961",
+      "name": "Facebook: текст",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3620,
+        260
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.facebook.com/v25.0/YOUR_FACEBOOK_PAGE_ID/feed",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: $json.texts.Facebook.text, access_token: $json.token }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "67f1bd10-f541-43c3-bf8d-b6844973800a",
+      "name": "Instagram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3180,
+        520
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.nets.includes('Instagram') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2df81f14-d87b-d02a-58b4-c6ee756c6a17",
+      "name": "Instagram: создать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4720,
+        460
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.facebook.com/v25.0/YOUR_INSTAGRAM_ACCOUNT_ID/media",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...($('План').first().json.type === 'photo' ? { image_url: $('План').first().json.link } : { media_type: 'REELS', video_url: $('План').first().json.link }), caption: $('План').first().json.texts.Instagram.text, access_token: $('Meta: данные').first().json.token }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "6f7137aa-b94b-25da-ae90-a71a3cc8d0b3",
+      "name": "Instagram: пауза",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4940,
+        460
+      ],
+      "parameters": {
+        "amount": 10,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "ccac07ee-677f-9d86-ce1a-0d1aa1c53a19",
+      "name": "Instagram: статус",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5160,
+        460
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "url": "=https://graph.facebook.com/v25.0/{{ $('Instagram: создать').first().json.id }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "status_code,status"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $('Meta: данные').first().json.token }}"
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ae1c8bd7-901e-56f6-5dcf-84bd56782b51",
+      "name": "Instagram: обработан?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5380,
+        460
+      ],
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nif (['ERROR', 'EXPIRED'].includes(s.status_code) || $runIndex >= 30) throw new Error('Instagram не принял файл: ' + (s.status || s.status_code));\nreturn [{ json: { ready: s.status_code === 'FINISHED' } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7a76e78a-eab0-e7ba-acea-ec29561707dc",
+      "name": "Instagram: готово?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5600,
+        460
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1faae817-3e45-6871-fd7b-b324239c3f1a",
+      "name": "Instagram: опубликовать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5820,
+        400
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.facebook.com/v25.0/YOUR_INSTAGRAM_ACCOUNT_ID/media_publish",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ creation_id: $('Instagram: создать').first().json.id, access_token: $('Meta: данные').first().json.token }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "b7fc6f59-9d0b-da12-4a78-6e19d7af29c0",
+      "name": "Threads: с файлом?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2630,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.type !== 'text' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "36f3cc23-30c7-7cae-ed9e-d1654fb226da",
+      "name": "Threads: создать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4720,
+        760
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.threads.com/v1.0/me/threads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...($('План').first().json.type === 'photo' ? { media_type: 'IMAGE', image_url: $json.link } : { media_type: 'VIDEO', video_url: $json.link }), text: $('План').first().json.texts.Threads.text }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "cd66e7a1-9626-1d99-085b-5ec0ccd0cced",
+      "name": "Threads: пауза",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4940,
+        760
+      ],
+      "parameters": {
+        "amount": 20,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "4b934e41-de4d-910b-35bb-0c01380eb047",
+      "name": "Threads: статус",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5160,
+        760
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "url": "=https://graph.threads.com/v1.0/{{ $('Threads: создать').first().json.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "fields",
+              "value": "status,error_message"
+            }
+          ]
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "bc6fa44d-ddbb-4960-8b79-5215c0b4a3ac",
+      "name": "Threads: обработан?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5380,
+        760
+      ],
+      "parameters": {
+        "jsCode": "const s = $input.first().json;\nif (['ERROR', 'EXPIRED'].includes(s.status) || $runIndex >= 15) throw new Error('Threads не принял файл: ' + (s.error_message || s.status));\nreturn [{ json: { ready: s.status === 'FINISHED' } }];"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "ba5e95de-80d9-257b-5b36-fd1d05f908bc",
+      "name": "Threads: готово?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5600,
+        760
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.ready }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "02493f77-47eb-6e5b-9207-4a7de4c1886a",
+      "name": "Threads: опубликовать",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5820,
+        760
+      ],
+      "parameters": {
+        "options": {
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "https://graph.threads.com/v1.0/me/threads_publish",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ creation_id: $('Threads: создать').first().json.id }) }}"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "298d82ab-c45d-fdcd-1c53-f8d56969cca6",
+      "name": "Запрос файла",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        900
+      ],
+      "parameters": {
+        "path": "YOUR-LONG-RANDOM-PATH",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "525bf926-db07-1c9c-3f04-a3499450a7c4",
+      "name": "Файл из Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        900
+      ],
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.query.id }}",
+        "additionalFields": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8c310a32-4628-5109-f15f-619794bae46b",
+      "name": "Отдать файл",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        840
+      ],
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "={{ $('Запрос файла').first().json.query.t === 'photo' ? 'image/jpeg' : 'video/mp4' }}"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "6ca92f2f-57fb-f05a-c36a-c389878996ce",
+      "name": "Файла нет",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        440,
+        1000
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 404
+        }
+      }
+    },
+    {
+      "id": "93928aaf-ced6-398c-7dbc-2ee42e498ad9",
+      "name": "Опубликовано",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6040,
+        200
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "=✅ {{ $prevNode.name.split(':')[0] }}: опубликовано",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "8af14eb0-e9af-d13b-2481-95b662708faf",
+      "name": "Не опубликовано",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6040,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{ $('Разобрать').first().json.chatId }}",
+        "text": "=❌ {{ $prevNode.name.split(':')[0] }}: не получилось\n{{ String($json.error?.description || $json.error?.message || $json.error || 'неизвестная ошибка').replace(/(access_token=|\"access_token\":\\s*\")[^&\\s\"]+/g,'$1***').slice(0,500).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Запрос файла": {
+      "main": [
+        [
+          {
+            "node": "Файл из Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Файл из Telegram": {
+      "main": [
+        [
+          {
+            "node": "Отдать файл",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Файла нет",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сообщение боту": {
+      "main": [
+        [
+          {
+            "node": "Разобрать",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать": {
+      "main": [
+        [
+          {
+            "node": "Всё понятно?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Всё понятно?": {
+      "main": [
+        [
+          {
+            "node": "Есть файл?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Подсказка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть файл?": {
+      "main": [
+        [
+          {
+            "node": "Скачать файл",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Написать тексты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Скачать файл": {
+      "main": [
+        [
+          {
+            "node": "Написать тексты",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Файл не скачался",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Модель": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Написать тексты",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Формат ответа": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Написать тексты",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Написать тексты": {
+      "main": [
+        [
+          {
+            "node": "Варианты",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI не ответил",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Варианты": {
+      "main": [
+        [
+          {
+            "node": "Показать варианты",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Показать варианты": {
+      "main": [
+        [
+          {
+            "node": "Спросить",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Спросить": {
+      "main": [
+        [
+          {
+            "node": "Решение",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Решение": {
+      "main": [
+        [
+          {
+            "node": "План",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Написать тексты",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не выбраны сети",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Отменено",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Не выбраны сети": {
+      "main": [
+        [
+          {
+            "node": "Спросить",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "План": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Threads?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "YouTube?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Нужен доступ Meta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn?": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: видео?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: видео?": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: разбить на части",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LinkedIn: с фото?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: разбить на части": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: начать загрузку",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: начать загрузку": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: адреса частей",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: адреса частей": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: загрузить части",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: загрузить части": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: завершить загрузку",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: завершить загрузку": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: пауза": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: статус",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: статус": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: обработан?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: обработан?": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: готово?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: готово?": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: опубликовать видео",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LinkedIn: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: с фото?": {
+      "main": [
+        [
+          {
+            "node": "LinkedIn: фото",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LinkedIn: текст",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube?": {
+      "main": [
+        [
+          {
+            "node": "YouTube: видео",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Нужен доступ Meta?": {
+      "main": [
+        [
+          {
+            "node": "Meta: ключ страницы",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta: ключ страницы": {
+      "main": [
+        [
+          {
+            "node": "Meta: данные",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta: данные": {
+      "main": [
+        [
+          {
+            "node": "Facebook?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Instagram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Facebook?": {
+      "main": [
+        [
+          {
+            "node": "Facebook: с файлом?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Facebook: с файлом?": {
+      "main": [
+        [
+          {
+            "node": "Facebook: файл",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Facebook: текст",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram?": {
+      "main": [
+        [
+          {
+            "node": "Instagram: создать",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: создать": {
+      "main": [
+        [
+          {
+            "node": "Instagram: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: пауза": {
+      "main": [
+        [
+          {
+            "node": "Instagram: статус",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: статус": {
+      "main": [
+        [
+          {
+            "node": "Instagram: обработан?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: обработан?": {
+      "main": [
+        [
+          {
+            "node": "Instagram: готово?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: готово?": {
+      "main": [
+        [
+          {
+            "node": "Instagram: опубликовать",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Instagram: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: опубликовать видео": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: фото": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn: текст": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube: видео": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "YouTube: лимит?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Facebook: файл": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Facebook: текст": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram: опубликовать": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: текст": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: опубликовать": {
+      "main": [
+        [
+          {
+            "node": "Опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads?": {
+      "main": [
+        [
+          {
+            "node": "Threads: с файлом?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: с файлом?": {
+      "main": [
+        [
+          {
+            "node": "Threads: создать",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Threads: текст",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: создать": {
+      "main": [
+        [
+          {
+            "node": "Threads: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: пауза": {
+      "main": [
+        [
+          {
+            "node": "Threads: статус",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: статус": {
+      "main": [
+        [
+          {
+            "node": "Threads: обработан?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: обработан?": {
+      "main": [
+        [
+          {
+            "node": "Threads: готово?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threads: готово?": {
+      "main": [
+        [
+          {
+            "node": "Threads: опубликовать",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Threads: пауза",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube: лимит?": {
+      "main": [
+        [
+          {
+            "node": "YouTube: предупредить",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Не опубликовано",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube: предупредить": {
+      "main": [
+        [
+          {
+            "node": "YouTube: ждать",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube: ждать": {
+      "main": [
+        [
+          {
+            "node": "YouTube: снова файл",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube: снова файл": {
+      "main": [
+        [
+          {
+            "node": "YouTube: видео",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Prague",
+    "saveDataSuccessExecution": "none"
+  },
+  "pinData": {},
+  "active": false
+}
